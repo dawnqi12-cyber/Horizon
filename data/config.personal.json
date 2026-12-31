@@ -1,0 +1,52 @@
+{
+  "ai": {
+    "provider": "openai",
+    "base_url": "${HORIZON_AI_BASE_URL}",
+    "model": "${HORIZON_AI_MODEL}",
+    "api_key_env": "OPENAI_API_KEY",
+    "languages": ["zh"],
+    "temperature": 0.3,
+    "max_tokens": 4096,
+    "analysis_concurrency": 1,
+    "enrichment_concurrency": 1,
+    "throttle_sec": 1
+  },
+  "processing": {
+    "profiles_dir": "profiles",
+    "default_profile": "tech-news",
+    "profile_settings": {
+      "tech-news": {"threshold": 7, "topic_dedup": true}
+    }
+  },
+  "sources": {
+    "hackernews": {
+      "enabled": true,
+      "fetch_top_stories": 20,
+      "min_score": 100,
+      "profile": "tech-news"
+    },
+    "rss": [
+      {
+        "name": "Simon Willison",
+        "url": "https://simonwillison.net/atom/everything/",
+        "category": "ai-tools",
+        "profile": "tech-news"
+      },
+      {
+        "name": "OpenAI News",
+        "url": "https://openai.com/news/rss.xml",
+        "category": "ai-news",
+        "profile": "tech-news"
+      }
+    ],
+    "github": [
+      {"type": "repo_releases", "owner": "ollama", "repo": "ollama", "profile": "tech-news"},
+      {"type": "repo_releases", "owner": "vllm-project", "repo": "vllm", "profile": "tech-news"}
+    ]
+  },
+  "collection": {"time_window_hours": 24},
+  "digest": {"max_items": 10, "profile_order": ["tech-news"]},
+  "email": {"enabled": false},
+  "webhook": {"enabled": false},
+  "wechat": {"enabled": true, "languages": ["zh"], "chunk_size": 4000}
+}

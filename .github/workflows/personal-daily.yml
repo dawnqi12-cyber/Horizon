@@ -1,0 +1,118 @@
+name: Personal Horizon Daily
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # 08:00 Asia/Shanghai
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Run mode
+        type: choice
+        default: daily
+        options:
+          - daily
+          - validate
+          - wechat-test
+
+concurrency:
+  group: personal-horizon
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  daily:
+    if: github.event_name == 'workflow_dispatch' || vars.HORIZON_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      TZ: Asia/Shanghai
+      HORIZON_AI_BASE_URL: ${{ secrets.HORIZON_AI_BASE_URL }}
+      HORIZON_AI_MODEL: ${{ vars.HORIZON_AI_MODEL }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.11.26'
+          enable-cache: true
+      - name: Install Python and dependencies
+        run: uv sync --frozen --python 3.12
+      - name: Load personal configuration
+        run: cp data/config.personal.json data/config.json
+      - name: Validate configuration
+        run: |
+          uv run python -c "from src.storage.manager import StorageManager; c=StorageManager().load_config(); assert c.ai.languages == ['zh']; assert c.wechat.enabled; print('Configuration validated.')"
+          uv run horizon-wechat test --lang zh --dry-run
+      - name: Check required credentials
+        if: inputs.mode != 'validate'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          HORIZON_STATE_KEY: ${{ secrets.HORIZON_STATE_KEY }}
+          WECHAT_SESSION_JSON: ${{ secrets.WECHAT_SESSION_JSON }}
+        run: |
+          uv run python -c "import os; names=['HORIZON_AI_BASE_URL','HORIZON_AI_MODEL','OPENAI_API_KEY','HORIZON_STATE_KEY','WECHAT_SESSION_JSON']; missing=[n for n in names if not os.environ.get(n)]; assert not missing, 'Missing settings: '+', '.join(missing); print('Required settings are present.')"
+      - name: Restore encrypted state
+        if: inputs.mode != 'validate'
+        uses: actions/cache/restore@v4
+        with:
+          path: .state/horizon.enc
+          key: horizon-private-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: horizon-private-state-v1-
+      - name: Open saved state
+        id: state
+        if: inputs.mode != 'validate'
+        env:
+          HORIZON_STATE_KEY: ${{ secrets.HORIZON_STATE_KEY }}
+          WECHAT_SESSION_JSON: ${{ secrets.WECHAT_SESSION_JSON }}
+        run: uv run python scripts/personal_state.py restore
+      - name: Send WeChat test
+        if: inputs.mode == 'wechat-test'
+        run: uv run horizon-wechat test --lang zh
+      - name: Generate and deliver daily briefing
+        if: inputs.mode != 'validate' && inputs.mode != 'wechat-test'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          uv run horizon --hours 24 2>&1 | tee /tmp/horizon-run.log
+          if grep -Eiq 'WeChat.*(failed|not connected|no context|budget|refused)' /tmp/horizon-run.log; then
+            echo '::warning::Review WeChat delivery results. A new message to the bot may be needed.'
+          fi
+      - name: Encrypt updated state
+        id: save-state
+        if: always() && steps.state.outcome == 'success'
+        env:
+          HORIZON_STATE_KEY: ${{ secrets.HORIZON_STATE_KEY }}
+        run: uv run python scripts/personal_state.py save
+      - name: Save encrypted state
+        if: always() && steps.save-state.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: .state/horizon.enc
+          key: horizon-private-state-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Prepare monthly language indexes
+        if: success() && inputs.mode != 'validate' && inputs.mode != 'wechat-test'
+        run: bash scripts/pages-language-index.sh --include-published
+      - name: Publish daily site
+        if: success() && inputs.mode != 'validate' && inputs.mode != 'wechat-test'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./docs
+          publish_branch: gh-pages
+          keep_files: true
+          enable_jekyll: true
+      - name: Upload generated briefings
+        if: always() && inputs.mode != 'validate' && inputs.mode != 'wechat-test'
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-briefings-${{ github.run_id }}
+          path: data/summaries/*.md
+          if-no-files-found: ignore
+          retention-days: 14

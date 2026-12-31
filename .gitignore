@@ -64,3 +64,6 @@ logs/*.log
 todo.txt
 .ruff_cache
 .pytest_cache
+
+# Encrypted runtime state cache
+.state/
